@@ -47,5 +47,6 @@ def save_panel(panel):
 
 def load_panel():
     panel = pd.read_csv(CLEAN_DIR / "yields.csv", index_col=0, parse_dates=True)
-    panel.columns = panel.columns.astype(float)
+    #Take the maturities from SERIES, the CSV header rounds 1/12 to 0.0833
+    panel.columns = list(SERIES.values())
     return panel

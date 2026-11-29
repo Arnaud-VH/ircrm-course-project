@@ -1,8 +1,9 @@
-#Plot the observed yield curve on each selected date, to check the shapes
-#before fitting anything.
+#Plots of the observed data, made before fitting anything: the yield curve on
+#each selected date and how far the 20Y yield sticks out over time.
+import pandas as pd
 import matplotlib.pyplot as plt
 
-from settings import FIGURE_DIR, SELECTED_DATES, MATURITY_LABELS
+from settings import FIGURE_DIR, SELECTED_DATES, MATURITY_LABELS, NEW_20Y_AUCTION
 
 
 def set_maturity_axis(ax):
@@ -39,3 +40,28 @@ def plot_selected_dates(panel):
     table = panel.loc[list(SELECTED_DATES)]
     table.columns = MATURITY_LABELS
     print(table.to_string())
+
+
+def plot_20y_kink(panel):
+    #How far the 20Y yield is above the average of its neighbours, in basis points
+    kink = (panel[20.0] - (panel[10.0] + panel[30.0]) / 2) * 100
+    auction = pd.Timestamp(NEW_20Y_AUCTION)
+
+    fig, ax = plt.subplots(figsize=(6.5, 3))
+    ax.plot(kink.index, kink.values, color="#2a5d8f", linewidth=1)
+    ax.axhline(0, color="grey", linewidth=0.8)
+    ax.axvline(auction, color="black", linewidth=0.8, linestyle="--")
+    ax.annotate("first new 20Y auction", (auction, kink.max()), xytext=(-5, 0),
+                textcoords="offset points", ha="right", va="top", fontsize=9)
+    ax.set_ylabel("20Y minus 10Y/30Y average (bp)")
+    ax.yaxis.label.set_size(9)
+    ax.grid(alpha=0.3, linewidth=0.5)
+
+    fig.tight_layout()
+    FIGURE_DIR.mkdir(parents=True, exist_ok=True)
+    fig.savefig(FIGURE_DIR / "kink_20y.png", dpi=150)
+    fig.savefig(FIGURE_DIR / "kink_20y.pdf")
+    plt.close(fig)
+
+    print("Average 20Y kink in bp before the auction:", round(kink[kink.index < auction].mean(), 1))
+    print("Average 20Y kink in bp from the auction on:", round(kink[kink.index >= auction].mean(), 1))

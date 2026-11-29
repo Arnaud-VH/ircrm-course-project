@@ -41,3 +41,7 @@ SELECTED_DATES = {
     "2024-08-30": "inverted to 5Y, then rising",
     "2026-11-25": "latest, gently upward",
 }
+
+#First auction of the new 20Y bond. Before this date the Treasury curve used
+#composites of older bonds around 20Y instead of a newly issued one.
+NEW_20Y_AUCTION = "2020-05-20"

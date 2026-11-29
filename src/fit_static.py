@@ -1,73 +1,61 @@
-#Fit Nelson-Siegel and Svensson to the observed yields on a single date
-#by non-linear least squares.
+#Fit Nelson-Siegel and Svensson to the observed yields on each selected date
+#by non-linear least squares: search over a grid of taus, with OLS for the betas.
 import numpy as np
+import pandas as pd
 import matplotlib.pyplot as plt
-from scipy.optimize import least_squares
 
-from curves import nelson_siegel, svensson
+from curves import slope_loading, curvature_loading, nelson_siegel, svensson
 from plot_dates import set_maturity_axis
-from settings import FIGURE_DIR
+from settings import FIGURE_DIR, SELECTED_DATES
 
-#Bounds on the decay parameters (years); betas are left free.
+#Range of the decay parameters (years).
 #A tau below 3 months would only be pinned down by the 1M yield.
 TAU_MIN, TAU_MAX = 0.25, 30
-#The fit depends on where tau starts, so we try a grid and keep the best result
-TAU_STARTS = [0.25, 0.5, 1, 2, 3, 5, 8, 12]
+#Every tau on this grid is tried, spaced evenly on a log scale (about 1.6% apart)
+TAU_GRID = np.geomspace(TAU_MIN, TAU_MAX, 300)
 #If tau1 and tau2 are too close the two humps are almost the same function and
-#beta2, beta3 blow up with opposite signs, so such Svensson fits are rejected
+#beta2, beta3 blow up with opposite signs, so those pairs are skipped
 MIN_TAU_RATIO = 1.5
 
 
-def fit_model(model, start, lower, upper, maturities, yields):
-    def residuals(params):
-        return model(maturities, *params) - yields
-
-    result = least_squares(residuals, start, bounds=(lower, upper))
-    rss = np.sum(result.fun ** 2)
-    return result.x, rss
+def fit_betas(loadings, yields):
+    #For fixed taus both models are linear in the betas, so this is just OLS
+    betas = np.linalg.lstsq(loadings, yields, rcond=None)[0]
+    rss = np.sum((yields - loadings @ betas) ** 2)
+    return betas, rss
 
 
 def fit_nelson_siegel(maturities, yields):
-    lower = [-np.inf, -np.inf, -np.inf, TAU_MIN]
-    upper = [np.inf, np.inf, np.inf, TAU_MAX]
+    level = np.ones(len(maturities))
     best_params, best_rss = None, np.inf
 
-    for tau1 in TAU_STARTS:
-        #Start beta0 at the long yield and beta1 at short minus long, as in the interpretation
-        start = [yields[-1], yields[0] - yields[-1], 0, tau1]
-        params, rss = fit_model(nelson_siegel, start, lower, upper, maturities, yields)
+    for tau1 in TAU_GRID:
+        loadings = np.column_stack([level, slope_loading(maturities, tau1),
+                                    curvature_loading(maturities, tau1)])
+        betas, rss = fit_betas(loadings, yields)
         if rss < best_rss:
-            best_params, best_rss = params, rss
+            best_params, best_rss = np.array([*betas, tau1]), rss
     return best_params, best_rss
 
 
-def fit_svensson(maturities, yields, ns_params):
-    lower = [-np.inf, -np.inf, -np.inf, -np.inf, TAU_MIN, TAU_MIN]
-    upper = [np.inf, np.inf, np.inf, np.inf, TAU_MAX, TAU_MAX]
-    b0, b1, b2, tau_ns = ns_params
+def fit_svensson(maturities, yields):
+    #Same grid as NS, so Svensson (which nests NS) can never fit worse
+    level = np.ones(len(maturities))
+    best_params, best_rss = None, np.inf
+    #Computed once here because every tau2 is used again for each tau1
+    second_humps = [curvature_loading(maturities, tau2) for tau2 in TAU_GRID]
 
-    starts = []
-    #Start from the NS solution with beta3 = 0: Svensson nests NS, so it can then only improve
-    for tau2 in TAU_STARTS:
-        starts.append([b0, b1, b2, 0, tau_ns, tau2])
-    #Plus a grid over both taus, keeping tau1 < tau2 so the two humps start apart
-    for tau1 in TAU_STARTS:
-        for tau2 in TAU_STARTS:
-            if tau1 < tau2:
-                starts.append([yields[-1], yields[0] - yields[-1], 0, 0, tau1, tau2])
-
-    #NS itself is a Svensson curve with beta3 = 0, so Svensson can never do worse.
-    #tau2 is then meaningless (not identified), hence nan.
-    best_params = np.array([b0, b1, b2, 0, tau_ns, np.nan])
-    best_rss = np.sum((nelson_siegel(maturities, *ns_params) - yields) ** 2)
-
-    for start in starts:
-        params, rss = fit_model(svensson, start, lower, upper, maturities, yields)
-        tau1, tau2 = params[4], params[5]
-        if max(tau1, tau2) / min(tau1, tau2) < MIN_TAU_RATIO:
-            continue
-        if rss < best_rss:
-            best_params, best_rss = params, rss
+    #Both orders of the taus are tried, because tau1 also drives the slope term
+    for tau1 in TAU_GRID:
+        slope = slope_loading(maturities, tau1)
+        first_hump = curvature_loading(maturities, tau1)
+        for tau2, second_hump in zip(TAU_GRID, second_humps):
+            if max(tau1, tau2) / min(tau1, tau2) < MIN_TAU_RATIO:
+                continue
+            loadings = np.column_stack([level, slope, first_hump, second_hump])
+            betas, rss = fit_betas(loadings, yields)
+            if rss < best_rss:
+                best_params, best_rss = np.array([*betas, tau1, tau2]), rss
     return best_params, best_rss
 
 
@@ -109,20 +97,75 @@ def plot_fit(date, maturities, yields, ns_params, sv_params):
     plt.close(fig)
 
 
-def fit_one_date(panel, date):
+def fit_all_dates(panel, make_plots):
+    #One row per date with the parameters and fit of both models
     maturities = panel.columns.values
-    yields = panel.loc[date].values
-    n = len(yields)
+    rows = []
 
-    ns_params, ns_rss = fit_nelson_siegel(maturities, yields)
-    sv_params, sv_rss = fit_svensson(maturities, yields, ns_params)
-    plot_fit(date, maturities, yields, ns_params, sv_params)
+    for date in SELECTED_DATES:
+        yields = panel.loc[date].values
+        n = len(yields)
+        ns_params, ns_rss = fit_nelson_siegel(maturities, yields)
+        sv_params, sv_rss = fit_svensson(maturities, yields)
+        if make_plots:
+            plot_fit(date, maturities, yields, ns_params, sv_params)
 
-    print("Date:", date, "n =", n)
-    print("NS parameters (b0, b1, b2, tau1):", np.round(ns_params, 3))
-    print("NS RMSE in bp:", round(rmse_bp(ns_rss, n), 1))
-    print("Svensson parameters (b0, b1, b2, b3, tau1, tau2):", np.round(sv_params, 3))
-    print("Svensson RMSE in bp:", round(rmse_bp(sv_rss, n), 1))
-    #Sanity check: b0 should be close to the long yield and b0 + b1 to the short yield
-    print("1M yield:", yields[0], "NS b0 + b1:", round(ns_params[0] + ns_params[1], 2))
-    print("30Y yield:", yields[-1], "NS b0:", round(ns_params[0], 2))
+        rows.append({
+            "date": date,
+            "n": n,
+            "ns_b0": ns_params[0],
+            "ns_b1": ns_params[1],
+            "ns_b2": ns_params[2],
+            "ns_tau1": ns_params[3],
+            "ns_rss": ns_rss,
+            "ns_rmse_bp": rmse_bp(ns_rss, n),
+            "sv_b0": sv_params[0],
+            "sv_b1": sv_params[1],
+            "sv_b2": sv_params[2],
+            "sv_b3": sv_params[3],
+            "sv_tau1": sv_params[4],
+            "sv_tau2": sv_params[5],
+            "sv_rss": sv_rss,
+            "sv_rmse_bp": rmse_bp(sv_rss, n),
+        })
+    return pd.DataFrame(rows).set_index("date")
+
+
+def check_fits(panel, results):
+    #b0 should be close to the long yield, b0 + b1 to the short yield,
+    #and Svensson should never fit worse than NS because it nests it
+    for date, row in results.iterrows():
+        print("Date:", date)
+        print("  1M yield:", panel.loc[date, 1 / 12], "NS b0 + b1:", round(row["ns_b0"] + row["ns_b1"], 2),
+              "Svensson b0 + b1:", round(row["sv_b0"] + row["sv_b1"], 2))
+        print("  30Y yield:", panel.loc[date, 30.0], "NS b0:", round(row["ns_b0"], 2),
+              "Svensson b0:", round(row["sv_b0"], 2))
+        print("  NS RMSE:", round(row["ns_rmse_bp"], 1), "Svensson RMSE:", round(row["sv_rmse_bp"], 1),
+              "Svensson at least as good:", row["sv_rss"] <= row["ns_rss"])
+
+
+def plot_all_fits(panel, results):
+    #Same as plot_fit but all dates in one figure, for the report
+    fig, axes = plt.subplots(2, 5, figsize=(14, 5.5), sharex=True)
+    maturities = panel.columns.values
+    grid = np.geomspace(1 / 12, 30, 400)
+
+    for ax, (date, row) in zip(axes.flat, results.iterrows()):
+        ns_params = row[["ns_b0", "ns_b1", "ns_b2", "ns_tau1"]].values
+        sv_params = row[["sv_b0", "sv_b1", "sv_b2", "sv_b3", "sv_tau1", "sv_tau2"]].values
+        ax.plot(grid, nelson_siegel(grid, *ns_params), color="#2a5d8f", linewidth=1.5, label="Nelson-Siegel")
+        ax.plot(grid, svensson(grid, *sv_params), color="#d9822b", linewidth=1.5, label="Svensson")
+        ax.plot(maturities, panel.loc[date].values, "o", color="black", markersize=4, label="observed")
+        ax.set_title(f"{date}\n{SELECTED_DATES[date]}", fontsize=9)
+        set_maturity_axis(ax)
+
+    for ax in axes[:, 0]:
+        ax.set_ylabel("yield (%)")
+    for ax in axes[1, :]:
+        ax.set_xlabel("maturity")
+    axes[0, 0].legend(frameon=False, fontsize=8)
+
+    fig.tight_layout()
+    fig.savefig(FIGURE_DIR / "fit_all_dates.png", dpi=150)
+    fig.savefig(FIGURE_DIR / "fit_all_dates.pdf")
+    plt.close(fig)

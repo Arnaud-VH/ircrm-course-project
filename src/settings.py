@@ -24,8 +24,10 @@ SERIES = {
 
 MATURITY_LABELS = ["1M", "3M", "6M", "1Y", "2Y", "3Y", "5Y", "7Y", "10Y", "20Y", "30Y"]
 
-#Start of the sample kept in the clean panel
+#Sample kept in the clean panel. The end date keeps a new download
+#to the same period as the report.
 START_DATE = "2018-01-01"
+END_DATE = "2026-11-25"
 
 #Dates for the static fits, chosen to cover different curve shapes.
 #April-May 2023 is avoided: the debt-ceiling standoff distorted 1M bill yields.

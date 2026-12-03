@@ -4,7 +4,7 @@ import urllib.request
 
 import pandas as pd
 
-from settings import RAW_DIR, CLEAN_DIR, SERIES, START_DATE
+from settings import RAW_DIR, CLEAN_DIR, SERIES, START_DATE, END_DATE
 
 FRED_URL = "https://fred.stlouisfed.org/graph/fredgraph.csv?id={}"
 
@@ -29,7 +29,7 @@ def build_panel():
     for series_id, maturity in SERIES.items():
         columns.append(read_series(series_id).rename(maturity))
     panel = pd.concat(columns, axis=1)
-    panel = panel[panel.index >= START_DATE]
+    panel = panel[(panel.index >= START_DATE) & (panel.index <= END_DATE)]
 
     #Keep only days where every maturity is quoted, so each curve has n = 11 points
     n_before = len(panel)

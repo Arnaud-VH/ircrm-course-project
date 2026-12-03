@@ -7,8 +7,9 @@ from fit_static import fit_all_dates, check_fits, plot_all_fits
 from lr_test import test_results, compare_without_20y, print_critical_values
 from tables import save_parameter_table, save_test_table, save_comparison_table
 
-#Set to False to reuse the CSVs already in data/raw/ instead of downloading again
-DOWNLOAD = False
+#Downloads the yields from FRED into data/raw/.
+#Set to False to reuse the CSVs already there instead of downloading again.
+DOWNLOAD = True
 
 #Step 1: data
 if DOWNLOAD:
